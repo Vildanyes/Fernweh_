@@ -147,6 +147,8 @@ a.kachel:hover { transform: translate(-2px, -2px); box-shadow: 7px 8px 0 var(--t
 .land-name .leise { font-size: 14px; }
 /* Kein Fokus-Rahmen um ein angeklicktes Land */
 .leaflet-interactive:focus { outline: none; }
+.karte-hinweis { position: absolute; inset: 0; z-index: 1000; display: flex; align-items: center; justify-content: center; text-align: center; padding: 30px; background: rgba(30,36,51,.55); color: #fff; font-size: 20px; font-weight: 700; opacity: 0; transition: opacity .25s; pointer-events: none; }
+.karte-hinweis.sichtbar { opacity: 1; }
 .karte.formular { height: 380px; }
 .karte-leer { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; text-align: center; padding: 30px; font-style: italic; font-size: 20px; pointer-events: none; z-index: 500; }
 .leaflet-container { font-family: var(--schrift); background: var(--himmel); }

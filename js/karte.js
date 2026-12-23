@@ -69,6 +69,23 @@ export function erstelleKarte(div, optionen = {}) {
   // Mausrad-Zoom erst nach einem Klick in die Karte (damit die Seite normal scrollt)
   karte.on('focus click', () => karte.scrollWheelZoom.enable());
   karte.on('blur', () => karte.scrollWheelZoom.disable());
+  // Strg + Mausrad und Zwei-Finger-Zoom am Touchpad zoomen die Karte statt der ganzen Seite
+  const hinweis = L.DomUtil.create('div', 'karte-hinweis', div);
+  hinweis.textContent = 'Zum Zoomen Strg gedrückt halten und scrollen – oder einmal in die Karte klicken';
+  let summe = 0; let zeit = null;
+  div.addEventListener('wheel', (e) => {
+    if (e.ctrlKey || e.metaKey) {
+      e.preventDefault();
+      summe += e.deltaY;
+      if (Math.abs(summe) >= 40) {
+        karte.setZoomAround(karte.mouseEventToContainerPoint(e), karte.getZoom() + (summe < 0 ? 1 : -1));
+        summe = 0;
+      }
+    } else if (!karte.scrollWheelZoom.enabled()) {
+      hinweis.classList.add('sichtbar');
+      clearTimeout(zeit); zeit = setTimeout(() => hinweis.classList.remove('sichtbar'), 1400);
+    }
+  }, { passive: false });
   return karte;
 }
 

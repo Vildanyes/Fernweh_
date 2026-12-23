@@ -4,7 +4,7 @@ import {
   sterne, fotoStreifen, avatar, bildUrl, platzhalterBild, STATUS, SICHTBARKEIT,
   fotoHochladen, fotosLoeschen, fehlertext
 } from '../lib.js';
-import { zeigeKarte, erstelleKarte, nadel } from '../karte.js';
+import { zeigeKarte, erstelleKarte, nadel, laender } from '../karte.js';
 import { zustand, melde, gehe, zeigeMeldungJetzt, istAdmin, profilLaden, setzeVerlassenWarnung } from '../app.js';
 
 // ====================== Ansicht ======================
@@ -184,7 +184,8 @@ export async function formular({ params: [idText], query }) {
           <label class="feld">Titel deines Reisehefts<input type="text" name="titel" value="${w.titel}" maxlength="140" required placeholder="z. B. Drei Tage zwischen Kacheln und Pastéis"></label>
           <div class="raster-2">
             <label class="feld">Stadt<input type="text" name="stadt" value="${w.stadt}" maxlength="80" required placeholder="z. B. Lissabon"></label>
-            <label class="feld">Land<input type="text" name="land" value="${w.land}" maxlength="80" required placeholder="z. B. Portugal"></label>
+            <label class="feld">Land <span class="hilfe">auf Deutsch, z. B. „Türkei“</span><input type="text" name="land" value="${w.land}" maxlength="80" required placeholder="z. B. Portugal" list="land-vorschlaege" autocomplete="off"></label>
+            <datalist id="land-vorschlaege"></datalist>
           </div>
           <label class="feld">Reisezeit <span class="hilfe">optional</span><input type="text" name="reisezeit" value="${w.reisezeit}" maxlength="60" placeholder="z. B. Mai 2026"></label>
         </div>
@@ -244,6 +245,14 @@ function formularVerbinden(app, heft, alteOrtIds) {
   const marker = new Map();
   let aktiv = null;
 
+  // Vorschläge für das Feld „Land“: dieselben Namen wie auf der Weltkarte
+  laender().then((d) => {
+    if (!d) return;
+    const namen = [...new Set(d.features.filter((f) => f.properties.liste).map((f) => f.properties.name))].sort((a, b) => a.localeCompare(b, 'de'));
+    const liste = form.querySelector('#land-vorschlaege');
+    namen.forEach((n) => { const o = document.createElement('option'); o.value = n; liste.appendChild(o); });
+  });
+
   // Sichtbarkeit
   form.querySelectorAll('input[name=sichtbarkeit]').forEach((r) => r.addEventListener('change', () => {
     form.querySelector('[data-personen]').hidden = r.value !== 'personen';
@@ -275,23 +284,38 @@ function formularVerbinden(app, heft, alteOrtIds) {
   function aktivieren(block) {
     aktiv = block;
     bloecke().forEach((b) => {
-      b.classList.toggle('aktiv', b === block);
+      b.classList.toggle('aktiv', !!block && b === block);
       b.querySelector('[data-auf-karte]').textContent = b === block ? 'Jetzt in die Karte klicken …' : 'Auf der Karte wählen';
     });
     nummerieren();
   }
-  // Klick in die Karte: setzt die Nadel für den gewählten Ort.
-  // Ist keiner gewählt, nimmt sie den ersten Ort ohne Position (sonst den letzten).
+  // Klick in die Karte: setzt die Nadel für den gewählten Ort (danach ist sie fest,
+  // weitere Klicks verschieben sie nicht). Ist keiner gewählt, nimmt sie den ersten Ort ohne Position.
   karte.on('click', (e) => {
-    let ziel = aktiv;
-    if (!ziel) {
-      const alle = bloecke();
-      ziel = alle.find((b) => b.dataset.lat === '') || alle[alle.length - 1];
-      if (!ziel) return;
-      aktivieren(ziel);
-    }
+    const ziel = aktiv || bloecke().find((b) => b.dataset.lat === '');
+    if (!ziel) return; // alle Orte haben schon eine Nadel
+    const neu = ziel.dataset.lat === '';
     setzePosition(ziel, e.latlng.lat, e.latlng.lng, false);
+    aktivieren(null);
+    if (neu) adresseErgaenzen(ziel, e.latlng.lat, e.latlng.lng);
   });
+
+  // Name und Adresse vorschlagen, wenn die Felder noch leer sind (Nominatim, OpenStreetMap)
+  async function adresseErgaenzen(block, lat, lng) {
+    const name = block.querySelector('[data-feld=name]');
+    const adresse = block.querySelector('[data-feld=adresse]');
+    if (name.value.trim() && adresse.value.trim()) return;
+    try {
+      const r = await fetch(`https://nominatim.openstreetmap.org/reverse?format=jsonv2&zoom=18&accept-language=de&lat=${lat}&lon=${lng}`);
+      const t = await r.json();
+      if (!t || !t.display_name) return;
+      if (!adresse.value.trim()) adresse.value = t.display_name.split(',').slice(0, 3).join(',').trim();
+      if (!name.value.trim() && t.name) {
+        name.value = t.name;
+        block.querySelector('[data-ort-titel]').textContent = t.name;
+      }
+    } catch (e) { /* ohne Vorschlag weitermachen */ }
+  }
 
   function einrichten(block) {
     const name = block.querySelector('[data-feld=name]');
@@ -398,7 +422,7 @@ async function speichern(form, heft, alteOrtIds, aktion) {
       },
       dateien: Array.from(b.querySelector('[data-ort-fotos]').files || [])
     };
-  }).filter((o) => o.id || o.daten.name || o.daten.text || o.daten.adresse || o.dateien.length);
+  }).filter((o) => o.id || o.daten.name || o.daten.text || o.daten.adresse || o.daten.lat != null || o.dateien.length);
   const heftDateien = Array.from(form.querySelector('[data-heft-fotos]').files || []);
   const fotosWeg = Array.from(form.querySelectorAll('[data-foto-loeschen]:checked')).map((c) => Number(c.dataset.fotoLoeschen));
   const titelWahl = form.querySelector('input[name=titelbild]:checked');
@@ -407,7 +431,7 @@ async function speichern(form, heft, alteOrtIds, aktion) {
   if (!werte.titel) fehler.push('Bitte gib deinem Reiseheft einen Titel.');
   if (!werte.stadt) fehler.push('Bitte gib die Stadt an.');
   if (!werte.land) fehler.push('Bitte gib das Land an.');
-  orte.forEach((o, i) => { if (!o.daten.name) fehler.push(`Ort Nr. ${i + 1} braucht einen Namen.`); });
+  orte.forEach((o, i) => { if (!o.daten.name) fehler.push(`Ort Nr. ${i + 1} braucht einen Namen (Feld „Name des Ortes“).`); });
   orte.forEach((o) => { if (o.dateien.length + o.block.querySelectorAll('[data-foto-loeschen]:not(:checked)').length > 8) fehler.push(`„${o.daten.name || 'Ort'}“: höchstens 8 Fotos pro Ort.`); });
   const heftFotosNachher = heftDateien.length + form.querySelectorAll('.formular-haupt > details:first-of-type [data-foto-loeschen]:not(:checked)').length;
   if (heftFotosNachher > 10) fehler.push('Pro Reiseheft sind höchstens 10 allgemeine Fotos erlaubt.');
