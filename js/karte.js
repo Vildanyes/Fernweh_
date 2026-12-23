@@ -1,5 +1,5 @@
 // Karten mit Leaflet + OpenStreetMap
-import { bildUrl, kat, komma } from './lib.js';
+import { bildUrl, kat, komma, esc } from './lib.js';
 
 export function nadel(kategorie, nummer, aktiv) {
   const farbe = kat(kategorie).farbe;
@@ -30,29 +30,42 @@ function popup(p) {
 
 // Ländergrenzen (Natural Earth) einmal laden und für alle Karten verwenden
 let laenderDaten = null;
-function laender() {
+export function laender() {
   if (!laenderDaten) laenderDaten = fetch('daten/laender.geo.json').then((r) => r.json()).catch(() => null);
   return laenderDaten;
 }
 
-export function erstelleKarte(div) {
-  const karte = L.map(div, { scrollWheelZoom: false, worldCopyJump: false, minZoom: 2, maxBounds: [[-85, -200], [85, 200]], maxBoundsViscosity: 0.8 });
+const GRUND_STIL = { fillColor: '#FBF3E4', fillOpacity: 1, color: '#1E2433', weight: 1.3, opacity: 0.8 };
+
+// optionen.stil: Farbe je Land (Funktion), optionen.beiKlick: Klick auf ein Land,
+// optionen.tooltip: eigener Text beim Darüberfahren (Funktion, gibt HTML zurück),
+// optionen.kacheln: false = keine OpenStreetMap-Straßenkarte beim Hineinzoomen
+export function erstelleKarte(div, optionen = {}) {
+  const karte = L.map(div, { scrollWheelZoom: false, worldCopyJump: false, minZoom: 2, maxZoom: optionen.kacheln === false ? 7 : 19, maxBounds: [[-85, -200], [85, 200]], maxBoundsViscosity: 0.8 });
   // Gezeichnete Länder als Grundkarte (im Stil der Website)
   karte.createPane('laender').style.zIndex = 150;
-  laender().then((daten) => {
-    if (!daten) return;
-    L.geoJSON(daten, {
+  karte.laenderFertig = laender().then((daten) => {
+    if (!daten) return null;
+    return L.geoJSON(daten, {
       pane: 'laender',
-      style: { fillColor: '#FBF3E4', fillOpacity: 1, color: '#1E2433', weight: 1.3, opacity: 0.8 },
-      // Ländername (deutsch) beim Darüberfahren
-      onEachFeature: (land, ebene) => { if (land.properties.name) ebene.bindTooltip(land.properties.name, { sticky: true, className: 'land-name' }); }
+      style: optionen.stil || GRUND_STIL,
+      onEachFeature: (land, ebene) => {
+        // Ländername (deutsch) beim Darüberfahren
+        if (optionen.tooltip) ebene.bindTooltip(() => optionen.tooltip(land.properties), { sticky: true, className: 'land-name' });
+        else if (land.properties.name) ebene.bindTooltip(esc(land.properties.name), { sticky: true, className: 'land-name' });
+        if (optionen.beiKlick) ebene.on('click', () => optionen.beiKlick(land.properties, ebene));
+      }
     }).addTo(karte);
   });
-  // Beim Hineinzoomen erscheinen Straßen und Orte von OpenStreetMap
-  L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
-    minZoom: 6, maxZoom: 19, className: 'osm-kacheln',
-    attribution: 'Ländergrenzen: Natural Earth · &copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>-Mitwirkende'
-  }).addTo(karte);
+  if (optionen.kacheln !== false) {
+    // Beim Hineinzoomen erscheinen Straßen und Orte von OpenStreetMap
+    L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+      minZoom: 6, maxZoom: 19, className: 'osm-kacheln',
+      attribution: 'Ländergrenzen: Natural Earth · &copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>-Mitwirkende'
+    }).addTo(karte);
+  } else {
+    karte.attributionControl.addAttribution('Ländergrenzen: Natural Earth');
+  }
   // Mausrad-Zoom erst nach einem Klick in die Karte (damit die Seite normal scrollt)
   karte.on('focus click', () => karte.scrollWheelZoom.enable());
   karte.on('blur', () => karte.scrollWheelZoom.disable());
@@ -60,9 +73,9 @@ export function erstelleKarte(div) {
 }
 
 // modus: 'orte' (Popups), 'route' (nummeriert + Linie), 'einzeln'
-export function zeigeKarte(div, punkte, modus = 'orte') {
+export function zeigeKarte(div, punkte, modus = 'orte', optionen = {}) {
   if (!div || !window.L) return null;
-  const karte = erstelleKarte(div);
+  const karte = erstelleKarte(div, optionen);
   const gruppe = [];
   punkte.filter((p) => p.lat != null && p.lng != null).forEach((p, i) => {
     const m = L.marker([p.lat, p.lng], { icon: nadel(p.kategorie, modus === 'route' ? (p.nummer || i + 1) : null), title: p.name, alt: p.name }).addTo(karte);

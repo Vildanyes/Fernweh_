@@ -1,10 +1,11 @@
 // Öffentliche Seiten: Start, Suche, Stadt, Ort (mit Bewertungen), Nutzerprofil, Info-Seiten
 import {
   sb, html, roh, daten, nichtGefunden, KATEGORIEN, kat, komma, mehrzahl, kuerze, absaetze, datum,
-  heftKachel, ortKachel, platzhalterBild, sterne, fotoStreifen, avatar, bildUrl, STERN_PFAD,
+  heftKachel, ortKachel, platzhalterBild, sterne, fotoStreifen, avatar, bildUrl, STERN_PFAD, esc,
   suchbegriff, fotoHochladen, fotosLoeschen, fehlertext
 } from '../lib.js';
 import { zeigeKarte } from '../karte.js';
+import { laenderkarteHtml, laenderkarteVerbinden } from '../laenderkarte.js';
 import { zustand, melde, gehe, zeigeMeldungJetzt, istAdmin } from '../app.js';
 
 const OEFFENTLICH = (q) => q.eq('status', 'freigegeben').eq('sichtbarkeit', 'oeffentlich');
@@ -16,14 +17,30 @@ function karteHtml(id, punkte, klasse = '') {
 
 // ---------- Startseite ----------
 export async function start() {
-  const [orte, staedte, hefte, zHefte, zOrte, zBew] = await Promise.all([
+  const [orte, staedte, hefte, zHefte, zOrte, zBew, heftLaender] = await Promise.all([
     OEFFENTLICH(sb.from('orte_liste').select('id,name,kategorie,lat,lng,stadt,schnitt,anzahl,foto')).not('lat', 'is', null).then(daten),
     sb.from('staedte').select('*').order('hefte', { ascending: false }).order('orte', { ascending: false }).limit(8).then(daten),
     OEFFENTLICH(sb.from('hefte_liste').select('*')).order('freigegeben_am', { ascending: false }).limit(6).then(daten),
     OEFFENTLICH(sb.from('hefte').select('id', { count: 'exact', head: true })),
     OEFFENTLICH(sb.from('orte_liste').select('id', { count: 'exact', head: true })),
-    sb.from('bewertungen').select('id', { count: 'exact', head: true })
+    sb.from('bewertungen').select('id', { count: 'exact', head: true }),
+    OEFFENTLICH(sb.from('hefte').select('land,stadt')).then(daten)
   ]);
+  // Reisehefte je Land (für den Text beim Darüberfahren über die Weltkarte)
+  const jeLand = new Map();
+  heftLaender.forEach((h) => {
+    const k = h.land.trim().toLowerCase();
+    const e = jeLand.get(k) || { anzahl: 0, staedte: new Set() };
+    e.anzahl += 1; e.staedte.add(h.stadt.trim());
+    jeLand.set(k, e);
+  });
+  const landText = (land) => {
+    const e = jeLand.get(String(land.name).toLowerCase());
+    if (!e) return `<strong>${esc(land.name)}</strong><br><span class="leise">Noch kein Reiseheft</span>`;
+    const staedteListe = Array.from(e.staedte).sort((a, b) => a.localeCompare(b, 'de'));
+    return `<strong>${esc(land.name)}</strong><br>${esc(mehrzahl(e.anzahl, 'Reiseheft', 'Reisehefte'))}<br><span class="leise">${esc(kuerze(staedteListe.join(', '), 80))}</span>`;
+  };
+  const landKlick = (land) => { if (jeLand.has(String(land.name).toLowerCase())) gehe('/suche?q=' + encodeURIComponent(land.name)); };
   return {
     titel: '',
     html: html`
@@ -47,7 +64,7 @@ export async function start() {
 </section>
 <section id="karte" class="breite abschnitt">
   <h2>Die Weltkarte</h2>
-  <p class="leise" style="margin:6px 0 20px">Jede Nadel ist ein Ort aus einem Reiseheft. Klick drauf, um mehr zu erfahren.</p>
+  <p class="leise" style="margin:6px 0 20px">Jede Nadel ist ein Ort aus einem Reiseheft. Fahr über ein Land, um zu sehen, wie viele Reisehefte es dazu gibt.</p>
   ${karteHtml('weltkarte', orte)}
   <div class="legende" aria-label="Legende">${Object.values(KATEGORIEN).map((k) => html`<span><i style="background:${k.farbe}"></i>${k.mehrzahl}</span>`)}</div>
 </section>
@@ -74,7 +91,7 @@ export async function start() {
   </div>
 </section>`,
     danach: (app) => {
-      zeigeKarte(app.querySelector('#weltkarte'), orte, 'orte');
+      zeigeKarte(app.querySelector('#weltkarte'), orte, 'orte', { tooltip: landText, beiKlick: landKlick });
       sucheVerbinden(app);
     }
   };
@@ -328,19 +345,26 @@ export async function bewertungLoeschen(id, liste, zurueck) {
 export async function nutzer({ params: [id] }) {
   const person = await sb.from('profile').select('id,name,ueber_mich,erstellt').eq('id', id).maybeSingle().then(daten);
   if (!person) throw nichtGefunden();
-  const [hefte, bew] = await Promise.all([
+  const [hefte, bew, laenderEintraege, orte] = await Promise.all([
     OEFFENTLICH(sb.from('hefte_liste').select('*')).eq('nutzer_id', id).order('freigegeben_am', { ascending: false }).then(daten),
-    sb.from('bewertungen').select('id', { count: 'exact', head: true }).eq('nutzer_id', id)
+    sb.from('bewertungen').select('id', { count: 'exact', head: true }).eq('nutzer_id', id),
+    sb.from('laender').select('land,art').eq('nutzer_id', id).then(daten),
+    OEFFENTLICH(sb.from('orte_liste').select('id,name,land,lat,lng')).eq('autor_id', id).then(daten)
   ]);
+  const ich = !!zustand.nutzer && zustand.nutzer.id === id;
   return {
     titel: person.name,
     html: html`<section class="breite abschnitt">
       <div class="reihe" style="gap:20px">${avatar(person.name, true)}
         <div><h1 style="font-size:48px">${person.name}</h1><p class="leise">Dabei seit ${datum(person.erstellt)} · ${mehrzahl(hefte.length, 'Reiseheft', 'Reisehefte')} · ${mehrzahl(bew.count || 0, 'Bewertung', 'Bewertungen')}</p></div></div>
       ${person.ueber_mich ? html`<p style="margin-top:20px;max-width:700px;font-size:19px">${person.ueber_mich}</p>` : ''}
-      <h2 style="margin:44px 0 22px">Reisehefte</h2>
+    </section>
+    ${laenderkarteHtml({ name: person.name, bearbeiten: ich })}
+    <section class="breite abschnitt">
+      <h2 style="margin-bottom:22px">Reisehefte</h2>
       ${hefte.length ? html`<div class="raster">${hefte.map(heftKachel)}</div>` : html`<p class="gestrichelt">Noch keine öffentlichen Reisehefte.</p>`}
-    </section>`
+    </section>`,
+    danach: (app) => laenderkarteVerbinden(app, { nutzerId: id, name: person.name, eintraege: laenderEintraege, orte, bearbeiten: ich })
   };
 }
 
