@@ -5,7 +5,7 @@ import {
   fotoHochladen, fotosLoeschen, fehlertext
 } from '../lib.js';
 import { zeigeKarte, erstelleKarte, nadel } from '../karte.js';
-import { zustand, melde, gehe, zeigeMeldungJetzt, istAdmin, profilLaden } from '../app.js';
+import { zustand, melde, gehe, zeigeMeldungJetzt, istAdmin, profilLaden, setzeVerlassenWarnung } from '../app.js';
 
 // ====================== Ansicht ======================
 export async function ansicht({ params: [idText] }) {
@@ -115,6 +115,9 @@ const ABSCHNITTE = [
   ['kueche', 'Lokale Küche', 'Typische Gerichte und wo man sie isst', 'z. B. Bacalhau, Bifana …', '#F7C9B6']
 ];
 
+// Text des Hauptknopfs: privat speichern, als Admin veröffentlichen oder zur Prüfung einreichen
+const hauptText = (sichtbarkeit) => sichtbarkeit === 'privat' ? 'Speichern' : istAdmin() ? 'Veröffentlichen' : 'Zur Prüfung einreichen';
+
 function fotoVorschau(fotos, titelbildId) {
   if (!fotos.length) return '';
   return html`<div class="vorschau">${fotos.map((f) => html`<figure><img src="${bildUrl(f.pfad)}" alt="">
@@ -197,7 +200,7 @@ export async function formular({ params: [idText], query }) {
         <div class="papier innen stapel" style="background:#F3EAF8">
           <div><h2 style="font-size:28px">Besuchte Orte</h2>
             <p class="leise" style="margin-top:6px">Sehenswürdigkeiten, Museen, Cafés, Unterkünfte … Jeder Ort bekommt eine Nadel auf der Karte und kann von anderen bewertet werden.</p></div>
-          <p class="klein" style="font-weight:700">Klicke bei einem Ort auf „Auf der Karte wählen“ und dann in die Karte. Nadeln kannst du verschieben.</p>
+          <p class="klein" style="font-weight:700">Klick in die Karte, um den Ort zu markieren. Bei mehreren Orten wählst du zuerst „Auf der Karte wählen“ beim richtigen Ort. Nadeln kannst du verschieben.</p>
           <div class="karte-rahmen"><div id="formkarte" class="karte formular" role="region" aria-label="Karte zum Markieren der Orte"></div></div>
           <div class="stapel" data-orte-liste>${orte.map(ortBlock)}</div>
           <button type="button" class="knopf dunkel" data-ort-hinzufuegen style="align-self:flex-start">+ Ort hinzufügen</button>
@@ -217,7 +220,8 @@ export async function formular({ params: [idText], query }) {
         <div class="papier innen stapel" style="gap:14px">
           <h2 style="font-size:24px">Speichern</h2>
           <button class="knopf" type="submit" value="entwurf">Als Entwurf speichern</button>
-          <button class="knopf dunkel" type="submit" value="einreichen" data-haupt-knopf>${w.sichtbarkeit === 'privat' ? 'Speichern' : 'Zur Prüfung einreichen'}</button>
+          <button class="knopf dunkel" type="submit" value="einreichen" data-haupt-knopf>${hauptText(w.sichtbarkeit)}</button>
+          ${istAdmin() ? html`<p class="klein leise">Als Admin veröffentlichst du deine Reisehefte direkt, ohne Prüfung.</p>` : ''}
           <p class="klein leise" data-fortschritt aria-live="polite"></p>
           ${heft && heft.status === 'freigegeben' && heft.sichtbarkeit !== 'privat' ? html`<p class="klein leise">Hinweis: Nach Änderungen wird dein Reiseheft erneut geprüft. Bewertungen bleiben erhalten.</p>` : ''}
         </div>
@@ -243,7 +247,7 @@ function formularVerbinden(app, heft, alteOrtIds) {
   // Sichtbarkeit
   form.querySelectorAll('input[name=sichtbarkeit]').forEach((r) => r.addEventListener('change', () => {
     form.querySelector('[data-personen]').hidden = r.value !== 'personen';
-    form.querySelector('[data-haupt-knopf]').textContent = r.value === 'privat' ? 'Speichern' : 'Zur Prüfung einreichen';
+    form.querySelector('[data-haupt-knopf]').textContent = hauptText(r.value);
   }));
 
   const bloecke = () => Array.from(liste.querySelectorAll('[data-ort-block]'));
@@ -276,7 +280,18 @@ function formularVerbinden(app, heft, alteOrtIds) {
     });
     nummerieren();
   }
-  karte.on('click', (e) => { if (aktiv) setzePosition(aktiv, e.latlng.lat, e.latlng.lng, false); });
+  // Klick in die Karte: setzt die Nadel für den gewählten Ort.
+  // Ist keiner gewählt, nimmt sie den ersten Ort ohne Position (sonst den letzten).
+  karte.on('click', (e) => {
+    let ziel = aktiv;
+    if (!ziel) {
+      const alle = bloecke();
+      ziel = alle.find((b) => b.dataset.lat === '') || alle[alle.length - 1];
+      if (!ziel) return;
+      aktivieren(ziel);
+    }
+    setzePosition(ziel, e.latlng.lat, e.latlng.lng, false);
+  });
 
   function einrichten(block) {
     const name = block.querySelector('[data-feld=name]');
@@ -341,6 +356,16 @@ function formularVerbinden(app, heft, alteOrtIds) {
   }
   form.querySelector('[data-ort-hinzufuegen]').addEventListener('click', () => neuerOrt(true));
   if (!bloecke().length) neuerOrt(false);
+
+  // Warnung, wenn man die Seite mit ungespeicherten Änderungen verlässt
+  let geaendert = false;
+  const merken = () => { geaendert = true; };
+  form.addEventListener('input', merken);
+  form.addEventListener('change', merken);
+  liste.addEventListener('click', (e) => { if (e.target.closest('[data-hoch],[data-runter],[data-entfernen]')) merken(); });
+  karte.on('click', merken);
+  form.addEventListener('dragend', merken, true);
+  setzeVerlassenWarnung(() => geaendert);
 
   form.addEventListener('submit', (e) => {
     e.preventDefault();
@@ -477,9 +502,11 @@ async function speichern(form, heft, alteOrtIds, aktion) {
     const neu = await sb.from('hefte').select('status').eq('id', heftId).single().then(daten);
     let text = neu.status === 'entwurf' ? 'Dein Entwurf wurde gespeichert.'
       : neu.status === 'eingereicht' ? 'Danke! Dein Reiseheft wurde zur Prüfung eingereicht. Sobald ein Admin es freigibt, ist es sichtbar.'
-      : 'Dein privates Reiseheft wurde gespeichert.';
+      : werte.sichtbarkeit === 'privat' ? 'Dein privates Reiseheft wurde gespeichert.'
+      : 'Dein Reiseheft ist veröffentlicht.';
     if (unbekannt.length) text += ` Diese Personen haben wir nicht gefunden: ${unbekannt.join(', ')}.`;
     melde(unbekannt.length ? 'hinweis' : 'erfolg', text);
+    setzeVerlassenWarnung(null);
     gehe('/heft/' + heftId);
   } catch (e) {
     console.error(e);

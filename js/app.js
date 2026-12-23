@@ -69,8 +69,29 @@ function aktuellerPfad() {
   return { pfad: pfad || '/', query: new URLSearchParams(query) };
 }
 
+// Warnung vor ungespeicherten Änderungen (z. B. im Reiseheft-Formular)
+let verlassenWarnung = null;
+export function setzeVerlassenWarnung(pruefen) { verlassenWarnung = pruefen; }
+const WARNTEXT = 'Du hast ungespeicherte Änderungen. Wenn du die Seite verlässt, gehen sie verloren.\n\nTrotzdem verlassen? (Abbrechen = hierbleiben, dann kannst du „Als Entwurf speichern“ wählen.)';
+let letzterHash = location.hash;
+let zurueckGesetzt = false;
+function beiHashWechsel() {
+  if (zurueckGesetzt) { zurueckGesetzt = false; return; }
+  if (verlassenWarnung && verlassenWarnung() && !window.confirm(WARNTEXT)) {
+    zurueckGesetzt = true;
+    location.hash = letzterHash; // zurück zum Formular, ohne neu zu laden
+    return;
+  }
+  zeigeSeite();
+}
+window.addEventListener('beforeunload', (e) => {
+  if (verlassenWarnung && verlassenWarnung()) { e.preventDefault(); e.returnValue = ''; }
+});
+
 let renderNummer = 0;
 export async function zeigeSeite() {
+  verlassenWarnung = null;
+  letzterHash = location.hash;
   const nummer = ++renderNummer;
   const app = document.getElementById('app');
   const { pfad, query } = aktuellerPfad();
@@ -116,14 +137,18 @@ function fehlerSeite(f) {
 }
 
 export async function profilLaden() {
-  zustand.profil = null; zustand.offenePruefungen = 0;
-  if (!zustand.nutzer) return;
-  const { data } = await sb.from('profile').select('*').eq('id', zustand.nutzer.id).maybeSingle();
-  zustand.profil = data || { id: zustand.nutzer.id, name: zustand.nutzer.email.split('@')[0], rolle: 'nutzer', ueber_mich: '' };
-  if (zustand.profil.rolle === 'admin') {
+  const nutzer = zustand.nutzer;
+  if (!nutzer) { zustand.profil = null; zustand.offenePruefungen = 0; return; }
+  // Erst laden, dann setzen: So ist das Profil nie kurz leer, wenn zwei Aufrufe gleichzeitig laufen
+  const { data } = await sb.from('profile').select('*').eq('id', nutzer.id).maybeSingle();
+  const profil = data || { id: nutzer.id, name: nutzer.email.split('@')[0], rolle: 'nutzer', ueber_mich: '' };
+  let offen = 0;
+  if (profil.rolle === 'admin') {
     const { count } = await sb.from('hefte').select('id', { count: 'exact', head: true }).eq('status', 'eingereicht');
-    zustand.offenePruefungen = count || 0;
+    offen = count || 0;
   }
+  if (!zustand.nutzer || zustand.nutzer.id !== nutzer.id) return; // inzwischen ab- oder umgemeldet
+  zustand.profil = profil; zustand.offenePruefungen = offen;
 }
 
 // ---------- Globale Klicks ----------
@@ -193,7 +218,7 @@ async function starten() {
       if (!location.hash.startsWith('#/')) history.replaceState(null, '', '#/');
     }
   }
-  window.addEventListener('hashchange', zeigeSeite);
+  window.addEventListener('hashchange', beiHashWechsel);
   zeigeSeite();
 }
 starten();

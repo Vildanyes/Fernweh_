@@ -79,7 +79,16 @@ textarea { line-height: 1.55; resize: vertical; }
 .raster-2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px; }
 .stapel { display: flex; flex-direction: column; gap: 18px; }
 .reihe { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; }
-@media (max-width: 640px) { .raster-2 { grid-template-columns: 1fr; } .breite, .schmal { padding: 0 18px; } }
+@media (max-width: 640px) {
+  .raster-2 { grid-template-columns: 1fr; }
+  .breite, .schmal { padding: 0 18px; }
+  /* Kopf auf dem Handy kompakter */
+  .kopf { gap: 10px 14px; padding-top: 16px; padding-bottom: 16px; }
+  .logo { font-size: 24px; }
+  .hauptnav { gap: 6px 16px; font-size: 16px; width: 100%; }
+  .kopf-aktionen { gap: 8px; }
+  .kopf-aktionen .knopf { padding: 8px 14px; font-size: 15px; }
+}
 
 /* Karten / Papier */
 .papier { border: var(--rand); border-radius: var(--wobbel-a); background: var(--weiss); box-shadow: 5px 6px 0 var(--tinte); }
@@ -205,7 +214,8 @@ details.abschnitt-box .inhalt { padding: 20px 22px 24px; border-top: var(--rand)
 .ort-block-kopf strong { font-size: 22px; }
 .koord { font-size: 15px; color: var(--grau); font-weight: 700; }
 .foto-upload { display: flex; align-items: center; gap: 14px; padding: 16px; border: 2.5px dashed var(--tinte); border-radius: 18px 14px 20px 16px; background: var(--papier); cursor: pointer; font-weight: 800; }
-.foto-upload input { font-size: 15px; font-weight: 400; }
+.foto-upload { flex-wrap: wrap; }
+.foto-upload input { font-size: 15px; font-weight: 400; max-width: 100%; min-width: 0; }
 .vorschau { display: flex; flex-wrap: wrap; gap: 10px; }
 .vorschau figure { margin: 0; width: 120px; display: flex; flex-direction: column; gap: 4px; font-size: 14px; }
 .vorschau img { width: 120px; height: 90px; object-fit: cover; border: 2px solid var(--tinte); border-radius: 12px; }

@@ -166,6 +166,7 @@ begin
   end if;
 
   -- Autor*in: Kommentar des Admin-Teams bleibt, Status nur 'entwurf' oder 'eingereicht'
+  -- (Admins veröffentlichen ihre eigenen Reisehefte direkt)
   if tg_op = 'UPDATE' then
     new.admin_notiz := old.admin_notiz;
     new.erstellt := old.erstellt;
@@ -180,7 +181,7 @@ begin
 
   if tg_op = 'INSERT' or new.status is distinct from old.status then
     if new.status <> 'entwurf' then
-      new.status := case when new.sichtbarkeit = 'privat' then 'freigegeben' else 'eingereicht' end;
+      new.status := case when new.sichtbarkeit = 'privat' or public.ist_admin() then 'freigegeben' else 'eingereicht' end;
     end if;
   elsif old.status = 'freigegeben' and (
       new.titel, new.stadt, new.land, new.reisezeit, new.einleitung, new.kultur, new.geschichte, new.kueche, new.sichtbarkeit
@@ -188,7 +189,7 @@ begin
       old.titel, old.stadt, old.land, old.reisezeit, old.einleitung, old.kultur, old.geschichte, old.kueche, old.sichtbarkeit
     ) then
     -- Inhalt eines freigegebenen Hefts geändert → erneut prüfen (außer privat)
-    new.status := case when new.sichtbarkeit = 'privat' then 'freigegeben' else 'eingereicht' end;
+    new.status := case when new.sichtbarkeit = 'privat' or public.ist_admin() then 'freigegeben' else 'eingereicht' end;
   end if;
 
   if new.status = 'eingereicht' and (tg_op = 'INSERT' or old.status <> 'eingereicht') then new.eingereicht_am := now(); end if;
@@ -210,7 +211,7 @@ language plpgsql set search_path = public as $$
 begin
   if public.ist_api_anfrage() and new.heft_id is not null then
     update public.hefte set status = 'eingereicht', eingereicht_am = now()
-      where id = new.heft_id and status = 'freigegeben' and sichtbarkeit <> 'privat' and nutzer_id = auth.uid();
+      where id = new.heft_id and status = 'freigegeben' and sichtbarkeit <> 'privat' and nutzer_id = auth.uid() and not public.ist_admin();
   end if;
   return new;
 end $$;
