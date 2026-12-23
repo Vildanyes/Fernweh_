@@ -9,4 +9,4 @@
 //  hier NIEMALS eintragen!
 // ─────────────────────────────────────────────────────────────
 export const SUPABASE_URL = 'https://zdmzmwbufatqwnykxzvj.supabase.co';
-export const SUPABASE_ANON_KEY = 'DEIN-ANON-KEY';
+export const SUPABASE_ANON_KEY = 'sb_publishable_FGe7tVtOEQLAXj6Tt3LnRQ_tKj4Utwp';
